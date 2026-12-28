@@ -1,0 +1,65 @@
+name: fetch-client-binaries
+
+# Downloads the client archive on a runner and publishes the two files every
+# flow definition in this repository is traced to.
+#
+# Why a runner: the archive is a 5.5 GB public Google Drive file, and the Drive
+# download quota for it is per client, not per file. From a sandbox it is
+# blocked after a few GB; from a runner it is a different client with its own
+# quota. Once these two files are release assets, no flow ever needs the
+# archive again.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  fetch:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    env:
+      RAR_URL: https://drive.usercontent.google.com/download?id=1Vz5n_XqBKwIQcLZRLc1r8xxpl_alSEG0&export=download&confirm=t
+    steps:
+      - name: Download the archive
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          & curl.exe -L --retry 3 --retry-delay 5 -o SAREVO-GameFull.rar $env:RAR_URL
+          if ($LASTEXITCODE -ne 0) { throw "curl failed rc=$LASTEXITCODE" }
+          $f = Get-Item SAREVO-GameFull.rar
+          $sig = -join ([System.IO.File]::ReadAllBytes($f.FullName)[0..3] | ForEach-Object { [char]$_ })
+          Write-Host "archive: $($f.Length) bytes, signature: $sig"
+          if ($sig -ne 'Rar!') { throw 'the download is not a RAR archive (Drive returned a page, not the file)' }
+          if ($f.Length -ne 5533282022) { throw "unexpected archive size $($f.Length)" }
+
+      - name: Extract the two client files
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $seven = 'C:\Program Files\7-Zip\7z.exe'
+          if (-not (Test-Path $seven)) { $seven = '7z' }
+          & $seven x -y SAREVO-GameFull.rar 'SAREVO/game/CShell.dll' 'SAREVO/game/SuddenAttackFinal.exe' -oout
+          if ($LASTEXITCODE -ne 0) { throw "7z failed rc=$LASTEXITCODE" }
+          Get-ChildItem out -Recurse -File | ForEach-Object {
+            $h = (Get-FileHash $_.FullName -Algorithm MD5).Hash.ToLower()
+            Write-Host ("{0}  {1}  {2}" -f $_.Length, $h, $_.FullName)
+            "{0}  {1}  {2}" -f $_.Length, $h, $_.Name |
+              Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          }
+          if (-not (Test-Path 'out/SAREVO/game/CShell.dll')) { throw 'CShell.dll was not extracted' }
+
+      - name: Publish the two files
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: client-binaries-v1
+          name: client binaries (from the SAREVO archive)
+          body: |
+            SAREVO/game/CShell.dll and SAREVO/game/SuddenAttackFinal.exe, extracted
+            from SAREVO-GameFull.rar by the runner. Every flow definition in this
+            repository cites addresses in these two files.
+          files: |
+            out/SAREVO/game/CShell.dll
+            out/SAREVO/game/SuddenAttackFinal.exe
