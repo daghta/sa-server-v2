@@ -1,0 +1,121 @@
+name: build-launcher
+
+# Builds SAREVO-Launcher.exe. The launcher is the only thing in this repository
+# that ships to players, so it is built here rather than on somebody's desktop.
+#
+# Run it from the Actions tab, or push a tag and it also publishes the exe as a
+# release asset. The artifact is enough for a test run.
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'launcher-v*'
+    paths:
+      - 'launcher/**'
+      - '.github/workflows/build-launcher.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        shell: pwsh
+        run: cmake -S launcher -B build -A x64
+
+      - name: Build
+        shell: pwsh
+        run: cmake --build build --config Release
+
+      - name: Show what was built
+        shell: pwsh
+        run: |
+          $exe = 'build\Release\SAREVO-Launcher.exe'
+          if (-not (Test-Path $exe)) { throw "missing $exe" }
+          $f = Get-Item $exe
+          $h = (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower()
+          Write-Host ("{0}  {1} bytes  sha256 {2}" -f $f.Name, $f.Length, $h)
+
+      # The launcher loads skin\background.png, skin\logo.png and notices.txt
+      # from its own folder at start-up. Without them it runs, but it looks
+      # unfinished: flat background, no logo, one built-in notice. A release
+      # that ships only the exe is a release that looks broken, so this step
+      # refuses to publish one.
+      - name: Check the files the launcher loads at start-up
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $needed = @(
+            'launcher\skin\background.png',
+            'launcher\skin\logo.png',
+            'launcher\notices.txt'
+          )
+          foreach ($n in $needed) {
+            if (-not (Test-Path $n)) { throw "missing $n - the launcher needs it at start-up" }
+            $i = Get-Item $n
+            Write-Host ("{0}  {1} bytes" -f $n, $i.Length)
+          }
+
+      # A staged folder that still carries the example address looks finished
+      # and cannot sign anyone in. On a release build that is a hard stop. On a
+      # branch build it is only a warning: the committed launcher.ini.example is
+      # a placeholder by definition, so failing every push would make CI red
+      # for a reason the branch cannot fix.
+      - name: Check the ini is not the placeholder
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ini = 'launcher\launcher.ini.example'
+          $line = Select-String -Path $ini -Pattern '^\s*login_url\s*=' | Select-Object -First 1
+          if (-not $line) { throw "no login_url field in $ini - the staged folder must say where to sign in" }
+          if ($line.Line -notmatch 'example\.com') {
+            Write-Host ("login_url: {0}" -f $line.Line.Trim())
+            exit 0
+          }
+          $isRelease = "${{ github.ref }}".StartsWith('refs/tags/launcher-v')
+          $msg = "$ini still carries the example.com placeholder in login_url. Replace it with the real sign-in service address before publishing; a launcher shipped with this value cannot sign anyone in."
+          if ($isRelease) { throw $msg }
+          Write-Host ("::warning file=$ini::" + $msg)
+
+      - name: Stage the release folder
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path dist\skin | Out-Null
+          if (-not (Test-Path launcher\README.txt)) { throw "missing launcher\README.txt - the staged folder must say how to start" }
+          Copy-Item build\Release\SAREVO-Launcher.exe dist\ -Force
+          Copy-Item launcher\skin\background.png dist\skin\ -Force
+          Copy-Item launcher\skin\logo.png dist\skin\ -Force
+          Copy-Item launcher\notices.txt dist\ -Force
+          Copy-Item launcher\launcher.ini.example dist\ -Force
+          Copy-Item launcher\README.txt dist\ -Force
+          Get-ChildItem dist -Recurse -File | ForEach-Object {
+            Write-Host ("{0}  {1} bytes" -f $_.FullName.Replace($PWD.Path + '\', ''), $_.Length)
+          }
+
+      - name: Upload the artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SAREVO-Launcher
+          path: dist/**
+          if-no-files-found: error
+
+      - name: Publish a release
+        if: startsWith(github.ref, 'refs/tags/launcher-v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/SAREVO-Launcher.exe
+            dist/skin/background.png
+            dist/skin/logo.png
+            dist/notices.txt
+            dist/launcher.ini.example
+            dist/README.txt
+          body: |
+            SAREVO-Launcher.exe, built from this tag.
+            Ship it with launcher.ini and the client in the same folder.

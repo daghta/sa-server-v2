@@ -4,7 +4,7 @@
 
 ## Where the values come from
 
-The client is `CShell.dll` from the revo client distribution (the SAREVO archive), **3,973,120 bytes, md5 `5467cece716992ec2b609c45b88ea035`**, built 2026-12-17. Image base `0x10000000`.
+The client is `CShell.dll` from the revo client distribution (the SAREVO archive), **3,973,120 bytes, md5 `5467eece716992ec2b609c45b88ea035`**, built 2026-12-17. Image base `0x10000000`.
 
 `CNetwork::SetPacketValue` (in the range `0x10161400`-`0x10161a00`) writes every packet member's command and length as one dword:
 
