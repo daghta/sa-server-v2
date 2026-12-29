@@ -83,7 +83,6 @@ static std::string HexLower(const unsigned char* p, size_t n) {
 // ---------------------------------------------------------------------------
 #define WM_APP_LOG (WM_APP + 1)
 
-static HWND g_hwndLog = nullptr;
 static HWND g_hwndMain = nullptr;
 
 static volatile LONG g_busy = 0;       // the sign-in button is disabled while set
@@ -712,163 +711,174 @@ static bool StartClient(const Config& cfg, const std::string& userNo, const std:
 
 // ---------------------------------------------------------------------------
 // the window
+//
+// The look is the original launcher's: the artwork from its own resources, the
+// news panel, the banner, the two small buttons, the status line, the progress
+// bar, the marks line and GAME START, with the sign-in dialog floating over it.
+// The behaviour is ours and is unchanged: our service, our ticket, our pipe.
+//
+// Nothing here is mirrored RTL: the artwork is laid out left to right like the
+// original, and the Arabic text is drawn right to left inside its own box.
 // ---------------------------------------------------------------------------
-#define ID_ACCOUNT   1001
-#define ID_PASSWORD  1002
-#define ID_SIGNIN    1003
-#define ID_STATUS    1004
-#define ID_LOG       1005
-#define WM_APP_STATUS (WM_APP + 2)
-#define WM_APP_CLEAR_PW (WM_APP + 3)
+#include <objidl.h>
+#include <gdiplus.h>
+#pragma comment(lib, "gdiplus.lib")
+using namespace Gdiplus;
 
-// Arabic labels, written as escapes so the source stays ASCII.
-static const wchar_t* S_ACCOUNT   = L"\u0627\u0644\u062d\u0633\u0627\u0628";                       // الحساب
-static const wchar_t* S_PASSWORD  = L"\u0643\u0644\u0645\u0629 \u0627\u0644\u0645\u0631\u0648\u0631"; // كلمة المرور
-static const wchar_t* S_SIGNIN    = L"\u062a\u0633\u062c\u064a\u0644 \u0627\u0644\u062f\u062e\u0648\u0644"; // تسجيل الدخول
-static const wchar_t* S_IDLE      = L"\u062c\u0627\u0647\u0632";                                   // جاهز
-static const wchar_t* S_WORKING   = L"\u062c\u0627\u0631\u064a \u062a\u0633\u062c\u064a\u0644 \u0627\u0644\u062f\u062e\u0648\u0644..."; // جاري تسجيل الدخول...
-static const wchar_t* S_STARTING  = L"\u062c\u0627\u0631\u064a \u062a\u0634\u063a\u064a\u0644 \u0627\u0644\u0644\u0639\u0628\u0629...";   // جاري تشغيل اللعبة...
-static const wchar_t* S_RUNNING   = L"\u0627\u0644\u0644\u0639\u0628\u0629 \u0634\u063a\u0627\u0644\u0629"; // اللعبة شغالة
-static const wchar_t* S_FAILED    = L"\u062a\u0639\u0630\u0631 \u062a\u0633\u062c\u064a\u0644 \u0627\u0644\u062f\u062e\u0648\u0644";      // تعذر تسجيل الدخول
-static const wchar_t* S_GAME_FAILED = L"\u062a\u0639\u0630\u0631 \u062a\u0634\u063a\u064a\u0644 \u0627\u0644\u0644\u0639\u0628\u0629";      // تعذر تشغيل اللعبة
-static const wchar_t* S_NO_SERVER = L"\u062a\u0639\u0630\u0631 \u0627\u0644\u0627\u062a\u0635\u0627\u0644 \u0628\u0627\u0644\u0633\u064a\u0631\u0641\u0631"; // تعذر الاتصال بالسيرفر
+#define WM_APP_STATUS   (WM_APP + 2)
+#define WM_APP_PROGRESS (WM_APP + 3)
+#define WM_APP_FAILED   (WM_APP + 4)
+#define WM_APP_DONE     (WM_APP + 5)
+
+// control ids
+#define ID_START     2001
+#define ID_WEB       2002
+#define ID_SIGNUP    2003
+#define ID_DLG       2010
+#define ID_DLG_ID    2011
+#define ID_DLG_PW    2012
+#define ID_DLG_LOGIN 2013
+#define ID_DLG_CANCEL 2014
+
+// ---- layout, client coordinates -------------------------------------------
+static const int CW = 1024, CH = 552;
+
+struct Box { int x, y, w, h; };
+static const Box R_LOGO   = {18, 12, 380, 127};
+static const Box R_PANEL  = {24, 120, 380, 214};
+static const Box R_BANNER = {24, 342, 380, 66};
+static const Box R_WEB    = {24, 416, 118, 28};
+static const Box R_SIGNUP = {150, 416, 118, 28};
+static const Box R_STATUS = {24, 452, 380, 20};
+static const Box R_BAR    = {24, 478, 380, 8};
+static const Box R_MARKS  = {24, 518, 420, 18};
+static const Box R_START  = {764, 466, 236, 58};
+static const Box R_DIALOG = {302, 176, 420, 200};
+
+// ---- state ----------------------------------------------------------------
+static HWND g_hwndDialog = nullptr;
+static HWND g_editId = nullptr;
+static HWND g_editPw = nullptr;
+
+static volatile LONG g_progress = 0;
+
+static std::wstring g_mainStatus;          // Arabic, under the panel
+static std::wstring g_dialogStatus;        // Arabic, under the dialog's buttons
+static std::vector<std::wstring> g_notices;
+
+static Bitmap* g_bg = nullptr;
+static Bitmap* g_logo = nullptr;
+
+static HFONT g_fUi = nullptr, g_fBold = nullptr, g_fSmall = nullptr;
+static HFONT g_fTitle = nullptr, g_fStart = nullptr;
+static ULONG_PTR g_gdiplusToken = 0;
 
 static Config g_cfg;
 
-static HFONT g_font = nullptr;
-static HFONT g_fontBig = nullptr;
-static HWND g_hwndTitle = nullptr;
+// ---- Arabic text -----------------------------------------------------------
+static const wchar_t* S_READY     = L"\u0627\u0636\u063a\u0637 GAME START \u0644\u0644\u0628\u062f\u0621.";             // اضغط GAME START للبدء.
+static const wchar_t* S_SIGNING   = L"\u062c\u0627\u0631\u064a \u062a\u0633\u062c\u064a\u0644 \u0627\u0644\u062f\u062e\u0648\u0644...";  // جاري تسجيل الدخول...
+static const wchar_t* S_LAUNCHING = L"\u062c\u0627\u0631\u064a \u062a\u0634\u063a\u064a\u0644 \u0627\u0644\u0644\u0639\u0628\u0629...";    // جاري تشغيل اللعبة...
+static const wchar_t* S_RUNNING   = L"\u0627\u0644\u0644\u0639\u0628\u0629 \u0634\u063a\u0627\u0644\u0629.";              // اللعبة شغالة.
+static const wchar_t* S_NOSERVER  = L"\u062a\u0639\u0630\u0631 \u0627\u0644\u0627\u062a\u0635\u0627\u0644 \u0628\u0627\u0644\u0633\u064a\u0631\u0641\u0631."; // تعذر الاتصال بالسيرفر.
+static const wchar_t* S_NOGAME    = L"\u062a\u0639\u0630\u0631 \u062a\u0634\u063a\u064a\u0644 \u0627\u0644\u0644\u0639\u0628\u0629.";      // تعذر تشغيل اللعبة.
+static const wchar_t* S_FAILED    = L"\u062a\u0639\u0630\u0631 \u062a\u0633\u062c\u064a\u0644 \u0627\u0644\u062f\u062e\u0648\u0644.";      // تعذر تسجيل الدخول.
 
-static void SetStatus(const wchar_t* text) {
-    if (g_hwndMain) PostMessageW(g_hwndMain, WM_APP_STATUS, 0, (LPARAM)new std::wstring(text));
+// ---- helpers ---------------------------------------------------------------
+static void SetProgress(int pct) {
+    InterlockedExchange(&g_progress, pct < 0 ? 0 : (pct > 100 ? 100 : pct));
+    if (g_hwndMain) PostMessageW(g_hwndMain, WM_APP_PROGRESS, 0, 0);
 }
 
-static void SetBusy(bool busy) {
-    InterlockedExchange(&g_busy, busy ? 1 : 0);
-    if (g_hwndMain) EnableWindow(GetDlgItem(g_hwndMain, ID_SIGNIN), busy ? FALSE : TRUE);
+static void SetMainStatus(const wchar_t* text) {
+    g_mainStatus = text;
+    if (g_hwndMain) InvalidateRect(g_hwndMain, nullptr, FALSE);
 }
 
-static void SignInWorker(std::wstring account, std::wstring password) {
-    const std::string accU8 = WideToUtf8(account);
-    std::string pwU8 = WideToUtf8(password);
-    SecureZeroMemory(password.data(), password.size() * sizeof(wchar_t));
-
-    std::string body = "account=" + UrlEncode(accU8) + "&password=" + UrlEncode(pwU8);
-    if (!pwU8.empty()) SecureZeroMemory(&pwU8[0], pwU8.size());
-
-    std::string response;
-    int status = 0;
-    std::wstring err;
-    LogLine(L"signing in as " + account);
-    const bool reachable = HttpPost(g_cfg.loginUrl, body, response, status, err);
-    if (!body.empty()) SecureZeroMemory(&body[0], body.size());
-
-    if (!reachable) {
-        LogLine(L"sign-in failed: " + err);
-        SetStatus(S_NO_SERVER);
-        SetBusy(false);
-        return;
-    }
-
-    // The player reads "message" (Arabic, from the service). The log keeps the
-    // stable code and the English text, which are for us.
-    std::string message, messageEn, code;
-    JsonString(response, "message", message);
-    JsonString(response, "message_en", messageEn);
-    JsonString(response, "code", code);
-    if (message.empty()) message = "\u062a\u0639\u0630\u0631 \u062a\u0633\u062c\u064a\u0644 \u0627\u0644\u062f\u062e\u0648\u0644";  // تعذر تسجيل الدخول
-    if (messageEn.empty()) messageEn = "sign-in refused";
-
-    if (status != 200) {
-        LogLine(L"sign-in refused (HTTP " + std::to_wstring(status) + L", " + Utf8ToWide(code) +
-                L"): " + Utf8ToWide(messageEn));
-        SetStatus(Utf8ToWide(message).c_str());
-        SetBusy(false);
-        return;
-    }
-
-    std::string userNo, ticket, gameHost;
-    long long gamePort = 0, expiresIn = 0;
-    if (!JsonString(response, "user_no", userNo) || !JsonString(response, "ticket", ticket) ||
-        !JsonString(response, "game_host", gameHost) || !JsonInt(response, "game_port", gamePort) ||
-        userNo.empty() || ticket.size() != 64 || gamePort <= 0 || gamePort > 65535) {
-        LogLine(L"sign-in answered 200 but the response is not usable");
-        SetStatus(S_FAILED);
-        SetBusy(false);
-        return;
-    }
-    JsonInt(response, "expires_in", expiresIn);
-    LogLine(L"signed in, user_no " + Utf8ToWide(userNo) + L", ticket valid " +
-            std::to_wstring(expiresIn) + L"s, game " + Utf8ToWide(gameHost) + L":" +
-            std::to_wstring(gamePort));
-
-    // the second pipe field: 20 characters, random per launch
-    unsigned char rnd[10];
-    std::string field2;
-    if (BCryptGenRandom(nullptr, rnd, sizeof rnd, BCRYPT_USE_SYSTEM_PREFERRED_RNG) == 0)
-        field2 = HexLower(rnd, sizeof rnd);
-    else
-        field2 = "00000000000000000000";
-
-    int localPort = 0;
-    SOCKET listenMain = INVALID_SOCKET, listenPlus = INVALID_SOCKET;
-    if (!BindRelay(localPort, listenMain, listenPlus, err)) {
-        LogLine(L"relay: " + err);
-        SetStatus(S_FAILED);
-        SetBusy(false);
-        return;
-    }
-    LogLine(L"relay: listening on 127.0.0.1:" + std::to_wstring(localPort) +
-            (listenPlus != INVALID_SOCKET ? L" (and the next port)" : L""));
-
-    InterlockedExchange(&g_stopRelay, 0);
-    RelayTarget mainTarget{gameHost, (int)gamePort, ticket};
-    RelayTarget plusTarget{gameHost, (int)gamePort + 1, std::string()};
-
-    auto* a1 = new AcceptArg{listenMain, mainTarget};
-    HANDLE h1 = CreateThread(nullptr, 0, AcceptThreadProc, a1, 0, nullptr);
-    if (h1 != nullptr) CloseHandle(h1); else { delete a1; }
-    if (listenPlus != INVALID_SOCKET) {
-        auto* a2 = new AcceptArg{listenPlus, plusTarget};
-        HANDLE h2 = CreateThread(nullptr, 0, AcceptThreadProc, a2, 0, nullptr);
-        if (h2 != nullptr) CloseHandle(h2); else { delete a2; }
-    }
-
-    SetStatus(S_STARTING);
-    PROCESS_INFORMATION pi;
-    if (!StartClient(g_cfg, userNo, field2, localPort, pi, err)) {
-        LogLine(L"could not start the client: " + err);
-        SetStatus(S_GAME_FAILED);
-        InterlockedExchange(&g_stopRelay, 1);
-        closesocket(listenMain);
-        if (listenPlus != INVALID_SOCKET) closesocket(listenPlus);
-        SetBusy(false);
-        return;
-    }
-
-    LogLine(L"client started, pid " + std::to_wstring(pi.dwProcessId));
-    SetStatus(S_RUNNING);
-    if (g_hwndMain) PostMessageW(g_hwndMain, WM_APP_CLEAR_PW, 0, 0);
-
-    WaitForSingleObject(pi.hProcess, INFINITE);
-    DWORD exitCode = 0;
-    GetExitCodeProcess(pi.hProcess, &exitCode);
-    CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
-
-    InterlockedExchange(&g_stopRelay, 1);
-    closesocket(listenMain);
-    if (listenPlus != INVALID_SOCKET) closesocket(listenPlus);
-
-    LogLine(L"the client exited (" + std::to_wstring(exitCode) + L")");
-    SetStatus(S_IDLE);
-    SetBusy(false);
+static void SetDialogStatus(const std::wstring& text) {
+    g_dialogStatus = text;
+    if (g_hwndDialog) InvalidateRect(g_hwndDialog, nullptr, FALSE);
 }
 
+static void DrawArabic(HDC dc, const std::wstring& text, const Box& box, COLORREF colour, HFONT font) {
+    RECT r = {box.x, box.y, box.x + box.w, box.y + box.h};
+    HGDIOBJ old = SelectObject(dc, font);
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, colour);
+    DrawTextW(dc, text.c_str(), (int)text.size(), &r, DT_RIGHT | DT_RTLREADING | DT_SINGLELINE | DT_VCENTER);
+    SelectObject(dc, old);
+}
+
+static void DrawTextLeft(HDC dc, const std::wstring& text, const Box& box, COLORREF colour, HFONT font) {
+    RECT r = {box.x, box.y, box.x + box.w, box.y + box.h};
+    HGDIOBJ old = SelectObject(dc, font);
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, colour);
+    DrawTextW(dc, text.c_str(), (int)text.size(), &r, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+    SelectObject(dc, old);
+}
+
+static void FillRectColour(HDC dc, const Box& b, COLORREF fill, COLORREF border) {
+    RECT r = {b.x, b.y, b.x + b.w, b.y + b.h};
+    HBRUSH br = CreateSolidBrush(fill);
+    FillRect(dc, &r, br);
+    DeleteObject(br);
+    if (border != fill) {
+        HBRUSH bb = CreateSolidBrush(border);
+        FrameRect(dc, &r, bb);
+        DeleteObject(bb);
+    }
+}
+
+static bool LoadNotices() {
+    g_notices.clear();
+    const std::wstring path = ExeDir() + L"\\notices.txt";
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE) {
+        g_notices.push_back(L"Welcome to SAREVO");
+        return false;
+    }
+    std::string raw;
+    char buf[4096];
+    DWORD got = 0;
+    while (ReadFile(h, buf, sizeof buf, &got, nullptr) && got > 0) raw.append(buf, got);
+    CloseHandle(h);
+    if (raw.size() >= 3 && (unsigned char)raw[0] == 0xEF && (unsigned char)raw[1] == 0xBB && (unsigned char)raw[2] == 0xBF)
+        raw.erase(0, 3);
+
+    std::wstring all = Utf8ToWide(raw);
+    size_t pos = 0;
+    while (pos <= all.size() && g_notices.size() < 6) {
+        size_t nl = all.find(L'\n', pos);
+        if (nl == std::wstring::npos) nl = all.size();
+        std::wstring line = Trim(all.substr(pos, nl - pos));
+        pos = nl + 1;
+        if (line.empty() || line[0] == L'#') continue;
+        g_notices.push_back(line);
+    }
+    if (g_notices.empty()) g_notices.push_back(L"Welcome to SAREVO");
+    return true;
+}
+
+static bool LoadImages() {
+    const std::wstring dir = ExeDir() + L"\\skin\\";
+    g_bg = Bitmap::FromFile((dir + L"background.png").c_str());
+    if (g_bg != nullptr && g_bg->GetLastStatus() != Ok) { delete g_bg; g_bg = nullptr; }
+    g_logo = Bitmap::FromFile((dir + L"logo.png").c_str());
+    if (g_logo != nullptr && g_logo->GetLastStatus() != Ok) { delete g_logo; g_logo = nullptr; }
+
+    LogLine(std::wstring(L"skin: background ") + (g_bg ? L"loaded" : L"MISSING (skin\\background.png)")); 
+    LogLine(std::wstring(L"skin: logo ") + (g_logo ? L"loaded" : L"MISSING (skin\\logo.png)"));
+    return g_bg != nullptr;
+}
+
+// ---- the sign-in thread ----------------------------------------------------
 struct SignInArg {
     std::wstring account;
     std::wstring password;
 };
+
+static void SignInWorker(std::wstring account, std::wstring password);
 
 static DWORD WINAPI SignInThreadProc(LPVOID param) {
     SignInArg* a = static_cast<SignInArg*>(param);
@@ -877,109 +887,311 @@ static DWORD WINAPI SignInThreadProc(LPVOID param) {
     return 0;
 }
 
+// ---- the sign-in dialog (a child window over the artwork) -------------------
+static LRESULT CALLBACK DialogProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+        case WM_CREATE: {
+            const int lx = 16, fx = 96, fw = 308;
+            g_editId = CreateWindowW(L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL,
+                                     fx, 42, fw, 26, hwnd, (HMENU)ID_DLG_ID, nullptr, nullptr);
+            g_editPw = CreateWindowW(L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL | ES_PASSWORD,
+                                     fx, 78, fw, 26, hwnd, (HMENU)ID_DLG_PW, nullptr, nullptr);
+            CreateWindowW(L"BUTTON", L"Login", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
+                          fx, 120, 140, 30, hwnd, (HMENU)ID_DLG_LOGIN, nullptr, nullptr);
+            CreateWindowW(L"BUTTON", L"Cancel", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
+                          fx + 150, 120, 140, 30, hwnd, (HMENU)ID_DLG_CANCEL, nullptr, nullptr);
+            (void)lx;
+            return 0;
+        }
+
+        case WM_ERASEBKGND:
+            return 1;
+
+        case WM_PAINT: {
+            PAINTSTRUCT ps;
+            HDC dc = BeginPaint(hwnd, &ps);
+            RECT client = {0, 0, R_DIALOG.w, R_DIALOG.h};
+
+            HBRUSH panel = CreateSolidBrush(RGB(26, 26, 30));
+            FillRect(dc, &client, panel);
+            DeleteObject(panel);
+
+            RECT title = {0, 0, R_DIALOG.w, 28};
+            HBRUSH bar = CreateSolidBrush(RGB(58, 48, 30));
+            FillRect(dc, &title, bar);
+            DeleteObject(bar);
+
+            Box t = {10, 2, 300, 24};
+            DrawTextLeft(dc, L"SAREVO Login", t, RGB(240, 225, 190), g_fBold);
+
+            Box lid = {16, 42, 76, 26};
+            Box lpw = {16, 78, 76, 26};
+            DrawTextLeft(dc, L"ID", lid, RGB(200, 200, 205), g_fBold);
+            DrawTextLeft(dc, L"PASSWORD", lpw, RGB(200, 200, 205), g_fBold);
+
+            Box st = {14, 160, R_DIALOG.w - 28, 26};
+            if (!g_dialogStatus.empty())
+                DrawArabic(dc, g_dialogStatus, st, RGB(240, 200, 160), g_fUi);
+
+            HPEN pen = CreatePen(PS_SOLID, 1, RGB(140, 120, 80));
+            HGDIOBJ oldPen = SelectObject(dc, pen);
+            HGDIOBJ oldBrush = SelectObject(dc, GetStockObject(NULL_BRUSH));
+            Rectangle(dc, 0, 0, R_DIALOG.w, R_DIALOG.h);
+            SelectObject(dc, oldBrush);
+            SelectObject(dc, oldPen);
+            DeleteObject(pen);
+
+            EndPaint(hwnd, &ps);
+            return 0;
+        }
+
+        case WM_DRAWITEM: {
+            auto* dis = (DRAWITEMSTRUCT*)lp;
+            const bool login = dis->CtlID == ID_DLG_LOGIN;
+            RECT r = dis->rcItem;
+            const bool pressed = (dis->itemState & ODS_SELECTED) != 0;
+            const bool disabled = (dis->itemState & ODS_DISABLED) != 0;
+
+            COLORREF fill = login ? RGB(196, 150, 40) : RGB(58, 58, 62);
+            if (disabled) fill = RGB(90, 90, 95);
+            else if (pressed) fill = login ? RGB(160, 122, 32) : RGB(44, 44, 48);
+            HBRUSH b = CreateSolidBrush(fill);
+            FillRect(dis->hDC, &r, b);
+            DeleteObject(b);
+
+            const wchar_t* label = login ? L"Login" : L"Cancel";
+            RECT tr = r;
+            HGDIOBJ old = SelectObject(dis->hDC, g_fBold);
+            SetBkMode(dis->hDC, TRANSPARENT);
+            SetTextColor(dis->hDC, login ? RGB(20, 16, 8) : RGB(215, 215, 215));
+            DrawTextW(dis->hDC, label, -1, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            SelectObject(dis->hDC, old);
+            return TRUE;
+        }
+
+        case WM_COMMAND:
+            if (LOWORD(wp) == ID_DLG_CANCEL) {
+                ShowWindow(hwnd, SW_HIDE);
+                SetFocus(GetParent(hwnd));
+                return 0;
+            }
+            if (LOWORD(wp) == ID_DLG_LOGIN) {
+                if (g_busy != 0) return 0;
+                wchar_t account[256] = {0};
+                wchar_t password[256] = {0};
+                GetDlgItemTextW(hwnd, ID_DLG_ID, account, 256);
+                GetDlgItemTextW(hwnd, ID_DLG_PW, password, 256);
+                std::wstring acc = Trim(account);
+                if (acc.empty()) {
+                    SetDialogStatus(S_FAILED);
+                    return 0;
+                }
+                SetDialogStatus(S_SIGNING);
+                SetMainStatus(S_SIGNING);
+                SetProgress(15);
+                InterlockedExchange(&g_busy, 1);
+                EnableWindow(GetDlgItem(hwnd, ID_DLG_LOGIN), FALSE);
+                EnableWindow(GetDlgItem(hwnd, ID_DLG_CANCEL), FALSE);
+
+                auto* arg = new SignInArg{acc, std::wstring(password)};
+                SecureZeroMemory(password, sizeof password);
+                HANDLE th = CreateThread(nullptr, 0, SignInThreadProc, arg, 0, nullptr);
+                if (th != nullptr) CloseHandle(th);
+                else {
+                    delete arg;
+                    InterlockedExchange(&g_busy, 0);
+                    SetDialogStatus(S_FAILED);
+                    SetProgress(0);
+                    EnableWindow(GetDlgItem(hwnd, ID_DLG_LOGIN), TRUE);
+                    EnableWindow(GetDlgItem(hwnd, ID_DLG_CANCEL), TRUE);
+                }
+                return 0;
+            }
+            break;
+
+        case WM_CTLCOLORSTATIC:
+            SetBkMode((HDC)wp, TRANSPARENT);
+            return (LRESULT)GetStockObject(NULL_BRUSH);
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+// ---- the main window -------------------------------------------------------
 static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
         case WM_CREATE: {
-            const int margin = 18;
-            const int labelW = 110;
-            const int fieldX = margin + labelW;
-            const int fieldW = 340;
+            CreateWindowW(L"BUTTON", L"WEBSITE", WS_CHILD | WS_VISIBLE | WS_DISABLED | BS_OWNERDRAW,
+                          R_WEB.x, R_WEB.y, R_WEB.w, R_WEB.h, hwnd, (HMENU)ID_WEB, nullptr, nullptr);
+            CreateWindowW(L"BUTTON", L"SIGN UP", WS_CHILD | WS_VISIBLE | WS_DISABLED | BS_OWNERDRAW,
+                          R_SIGNUP.x, R_SIGNUP.y, R_SIGNUP.w, R_SIGNUP.h, hwnd, (HMENU)ID_SIGNUP, nullptr, nullptr);
+            CreateWindowW(L"BUTTON", L"GAME START", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
+                          R_START.x, R_START.y, R_START.w, R_START.h, hwnd, (HMENU)ID_START, nullptr, nullptr);
 
-            g_hwndTitle = CreateWindowW(L"STATIC", L"SAREVO", WS_CHILD | WS_VISIBLE,
-                                        margin, 14, 420, 34, hwnd, nullptr, nullptr, nullptr);
-
-            CreateWindowW(L"STATIC", S_ACCOUNT, WS_CHILD | WS_VISIBLE | SS_LEFT,
-                          margin, 64, labelW, 24, hwnd, nullptr, nullptr, nullptr);
-            CreateWindowW(L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL,
-                          fieldX, 62, fieldW, 26, hwnd, (HMENU)ID_ACCOUNT, nullptr, nullptr);
-
-            CreateWindowW(L"STATIC", S_PASSWORD, WS_CHILD | WS_VISIBLE | SS_LEFT,
-                          margin, 100, labelW, 24, hwnd, nullptr, nullptr, nullptr);
-            CreateWindowW(L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL | ES_PASSWORD,
-                          fieldX, 98, fieldW, 26, hwnd, (HMENU)ID_PASSWORD, nullptr, nullptr);
-
-            CreateWindowW(L"BUTTON", S_SIGNIN, WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,
-                          fieldX, 136, 160, 32, hwnd, (HMENU)ID_SIGNIN, nullptr, nullptr);
-
-            CreateWindowW(L"STATIC", S_IDLE, WS_CHILD | WS_VISIBLE | SS_LEFT,
-                          margin, 182, 420, 24, hwnd, (HMENU)ID_STATUS, nullptr, nullptr);
-
-            g_hwndLog = CreateWindowW(L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_BORDER |
-                                      ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL,
-                                      margin, 212, 464, 220, hwnd, (HMENU)ID_LOG, nullptr, nullptr);
-
-            if (g_font != nullptr) {
-                EnumChildWindows(hwnd, [](HWND child, LPARAM f) -> BOOL {
-                    SendMessageW(child, WM_SETFONT, (WPARAM)f, TRUE);
-                    return TRUE;
-                }, (LPARAM)g_font);
-            }
-            if (g_fontBig != nullptr && g_hwndTitle != nullptr)
-                SendMessageW(g_hwndTitle, WM_SETFONT, (WPARAM)g_fontBig, TRUE);
+            g_hwndDialog = CreateWindowExW(0, L"SAREVODialog", L"", WS_CHILD,
+                                           R_DIALOG.x, R_DIALOG.y, R_DIALOG.w, R_DIALOG.h,
+                                           hwnd, (HMENU)ID_DLG, nullptr, nullptr);
+            SetMainStatus(S_READY);
             return 0;
         }
 
-        case WM_APP_LOG: {
-            auto* line = (std::wstring*)lp;
-            if (g_hwndLog != nullptr && line != nullptr) {
-                std::wstring text = *line + L"\r\n";
-                int len = GetWindowTextLengthW(g_hwndLog);
-                SendMessageW(g_hwndLog, EM_SETSEL, (WPARAM)len, (LPARAM)len);
-                SendMessageW(g_hwndLog, EM_REPLACESEL, FALSE, (LPARAM)text.c_str());
-                SendMessageW(g_hwndLog, EM_SCROLLCARET, 0, 0);
+        case WM_ERASEBKGND:
+            return 1;
+
+        case WM_PAINT: {
+            PAINTSTRUCT ps;
+            HDC dc = BeginPaint(hwnd, &ps);
+
+            if (g_bg != nullptr) {
+                Graphics g(dc);
+                g.SetInterpolationMode(InterpolationModeHighQualityBicubic);
+                g.DrawImage(g_bg, 0, 0, CW, CH);
+            } else {
+                RECT all = {0, 0, CW, CH};
+                HBRUSH b = CreateSolidBrush(RGB(18, 18, 20));
+                FillRect(dc, &all, b);
+                DeleteObject(b);
             }
-            delete line;
+
+            if (g_logo != nullptr) {
+                Graphics g(dc);
+                g.SetInterpolationMode(InterpolationModeHighQualityBicubic);
+                g.DrawImage(g_logo, R_LOGO.x, R_LOGO.y, R_LOGO.w, R_LOGO.h);
+            }
+
+            // news panel
+            FillRectColour(dc, R_PANEL, RGB(12, 12, 14), RGB(120, 96, 60));
+            Box titleBar = {R_PANEL.x, R_PANEL.y, R_PANEL.w, 26};
+            FillRectColour(dc, titleBar, RGB(28, 24, 18), RGB(28, 24, 18));
+            Box tTitle = {R_PANEL.x + 10, R_PANEL.y + 3, 240, 20};
+            DrawTextLeft(dc, L"Sudden Attack : Message", tTitle, RGB(235, 210, 150), g_fBold);
+            Box tMore = {R_PANEL.x + R_PANEL.w - 60, R_PANEL.y + 3, 50, 20};
+            DrawTextLeft(dc, L"MORE", tMore, RGB(140, 120, 90), g_fSmall);
+
+            int lineY = R_PANEL.y + 34;
+            for (const auto& n : g_notices) {
+                Box marker = {R_PANEL.x + 12, lineY, 10, 18};
+                DrawTextLeft(dc, L"\u25aa", marker, RGB(190, 160, 100), g_fSmall);
+                Box line = {R_PANEL.x + 26, lineY, R_PANEL.w - 38, 18};
+                DrawTextLeft(dc, n, line, RGB(225, 225, 225), g_fSmall);
+                lineY += 24;
+                if (lineY > R_PANEL.y + R_PANEL.h - 22) break;
+            }
+
+            // banner
+            FillRectColour(dc, R_BANNER, RGB(70, 20, 18), RGB(140, 60, 40));
+            Box bHead = {R_BANNER.x + 12, R_BANNER.y + 8, R_BANNER.w - 24, 26};
+            DrawTextLeft(dc, L"SEASON 1 IS LIVE", bHead, RGB(255, 235, 200), g_fTitle);
+            Box bSub = {R_BANNER.x + 12, R_BANNER.y + 36, R_BANNER.w - 24, 20};
+            DrawTextLeft(dc, L"01.01 - 02.28", bSub, RGB(240, 200, 170), g_fSmall);
+
+            // status line, Arabic, right to left inside its own box
+            DrawArabic(dc, g_mainStatus, R_STATUS, RGB(215, 215, 215), g_fUi);
+
+            // progress bar: real progress, no animation
+            FillRectColour(dc, R_BAR, RGB(30, 30, 34), RGB(90, 90, 95));
+            const LONG pct = InterlockedCompareExchange(&g_progress, 0, 0);
+            if (pct > 0) {
+                Box fill = {R_BAR.x + 1, R_BAR.y + 1, (int)((R_BAR.w - 2) * pct / 100), R_BAR.h - 2};
+                FillRectColour(dc, fill, RGB(210, 170, 70), RGB(210, 170, 70));
+            }
+
+            // marks: no artwork for these, so they are text and say only what we know
+            DrawTextLeft(dc, L"Interpark  \u00b7  GameHI  \u00b7  \u00a9 SAREVO", R_MARKS,
+                         RGB(160, 160, 160), g_fSmall);
+
+            EndPaint(hwnd, &ps);
             return 0;
         }
+
+        case WM_DRAWITEM: {
+            auto* dis = (DRAWITEMSTRUCT*)lp;
+            RECT r = dis->rcItem;
+            const bool start = dis->CtlID == ID_START;
+            const bool disabled = (dis->itemState & ODS_DISABLED) != 0;
+            const bool pressed = (dis->itemState & ODS_SELECTED) != 0;
+
+            COLORREF fill;
+            if (start) fill = pressed ? RGB(160, 122, 32) : RGB(196, 150, 40);
+            else fill = RGB(48, 48, 52);
+            if (disabled) fill = RGB(40, 40, 44);
+
+            HBRUSH b = CreateSolidBrush(fill);
+            FillRect(dis->hDC, &r, b);
+            DeleteObject(b);
+
+            if (start) {
+                HPEN pen = CreatePen(PS_SOLID, 2, RGB(255, 220, 140));
+                HGDIOBJ op = SelectObject(dis->hDC, pen);
+                HGDIOBJ ob = SelectObject(dis->hDC, GetStockObject(NULL_BRUSH));
+                Rectangle(dis->hDC, r.left + 1, r.top + 1, r.right - 1, r.bottom - 1);
+                SelectObject(dis->hDC, ob);
+                SelectObject(dis->hDC, op);
+                DeleteObject(pen);
+            }
+
+            const wchar_t* label = start ? L"GAME START" : (dis->CtlID == ID_WEB ? L"WEBSITE" : L"SIGN UP");
+            HGDIOBJ old = SelectObject(dis->hDC, start ? g_fStart : g_fSmall);
+            SetBkMode(dis->hDC, TRANSPARENT);
+            SetTextColor(dis->hDC, start ? RGB(20, 16, 8) : RGB(150, 150, 155));
+            RECT tr = r;
+            DrawTextW(dis->hDC, label, -1, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            SelectObject(dis->hDC, old);
+            return TRUE;
+        }
+
+        case WM_APP_PROGRESS:
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
 
         case WM_APP_STATUS: {
             auto* text = (std::wstring*)lp;
             if (text != nullptr) {
-                SetWindowTextW(GetDlgItem(hwnd, ID_STATUS), text->c_str());
+                g_mainStatus = *text;
                 delete text;
+                InvalidateRect(hwnd, nullptr, FALSE);
             }
             return 0;
         }
 
-        case WM_SHOWWINDOW:
-            // The account field is where the player starts. Tab then walks
-            // account -> password -> button, which is the order they were created.
-            if (wp != FALSE) {
-                HWND acc = GetDlgItem(hwnd, ID_ACCOUNT);
-                if (acc != nullptr) {
-                    SetFocus(acc);
-                    return FALSE;
-                }
+        case WM_APP_FAILED: {
+            auto* text = (std::wstring*)lp;
+            if (text != nullptr) {
+                SetDialogStatus(*text);
+                delete text;
             }
-            break;
+            InterlockedExchange(&g_busy, 0);
+            SetProgress(0);
+            if (g_hwndDialog) {
+                EnableWindow(GetDlgItem(g_hwndDialog, ID_DLG_LOGIN), TRUE);
+                EnableWindow(GetDlgItem(g_hwndDialog, ID_DLG_CANCEL), TRUE);
+                SetFocus(g_editId);
+            }
+            return 0;
+        }
 
-        case WM_APP_CLEAR_PW:
-            SetDlgItemTextW(hwnd, ID_PASSWORD, L"");
+        case WM_APP_DONE:
+            InterlockedExchange(&g_busy, 0);
+            SetProgress(0);
+            if (g_hwndDialog) {
+                EnableWindow(GetDlgItem(g_hwndDialog, ID_DLG_LOGIN), TRUE);
+                EnableWindow(GetDlgItem(g_hwndDialog, ID_DLG_CANCEL), TRUE);
+            }
             return 0;
 
+        case WM_APP_LOG: {
+            auto* line = (std::wstring*)lp;
+            delete line;
+            return 0;
+        }
+
         case WM_COMMAND:
-            if (LOWORD(wp) == ID_SIGNIN && HIWORD(wp) == BN_CLICKED) {
+            if (LOWORD(wp) == ID_START && HIWORD(wp) == BN_CLICKED) {
                 if (g_busy != 0) return 0;
-
-                wchar_t account[256] = {0};
-                wchar_t password[256] = {0};
-                GetDlgItemTextW(hwnd, ID_ACCOUNT, account, 256);
-                GetDlgItemTextW(hwnd, ID_PASSWORD, password, 256);
-
-                std::wstring acc = Trim(account);
-                if (acc.empty()) {
-                    SetStatus(S_FAILED);
-                    LogLine(L"no account typed");
-                    return 0;
-                }
-
-                SetBusy(true);
-                SetStatus(S_WORKING);
-                auto* arg = new SignInArg{acc, std::wstring(password)};
-                SecureZeroMemory(password, sizeof password);
-                HANDLE h = CreateThread(nullptr, 0, SignInThreadProc, arg, 0, nullptr);
-                if (h != nullptr) CloseHandle(h);
-                else { delete arg; SetBusy(false); SetStatus(S_FAILED); }
+                g_dialogStatus.clear();
+                ShowWindow(g_hwndDialog, SW_SHOW);
+                SetWindowPos(g_hwndDialog, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+                SetFocus(g_editId);
+                InvalidateRect(g_hwndDialog, nullptr, TRUE);
                 return 0;
             }
             break;
@@ -996,6 +1208,131 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
+// ---- the worker ------------------------------------------------------------
+static void SignInWorker(std::wstring account, std::wstring password) {
+    const std::string accU8 = WideToUtf8(account);
+    std::string pwU8 = WideToUtf8(password);
+    SecureZeroMemory(password.data(), password.size() * sizeof(wchar_t));
+
+    std::string body = "account=" + UrlEncode(accU8) + "&password=" + UrlEncode(pwU8);
+    if (!pwU8.empty()) SecureZeroMemory(&pwU8[0], pwU8.size());
+
+    std::string response;
+    int status = 0;
+    std::wstring err;
+    LogLine(L"signing in as " + account);
+    const bool reachable = HttpPost(g_cfg.loginUrl, body, response, status, err);
+    if (!body.empty()) SecureZeroMemory(&body[0], body.size());
+
+    auto failWith = [](const wchar_t* text) {
+        PostMessageW(g_hwndMain, WM_APP_FAILED, 0, (LPARAM)new std::wstring(text));
+    };
+
+    if (!reachable) {
+        LogLine(L"sign-in failed: " + err);
+        SetMainStatus(S_NOSERVER);
+        failWith(S_NOSERVER);
+        return;
+    }
+
+    std::string message, messageEn, code;
+    JsonString(response, "message", message);
+    JsonString(response, "message_en", messageEn);
+    JsonString(response, "code", code);
+    if (messageEn.empty()) messageEn = "sign-in refused";
+
+    if (status != 200) {
+        LogLine(L"sign-in refused (HTTP " + std::to_wstring(status) + L", " + Utf8ToWide(code) +
+                L"): " + Utf8ToWide(messageEn));
+        SetMainStatus(S_FAILED);
+        failWith(Utf8ToWide(message).c_str());
+        return;
+    }
+
+    std::string userNo, ticket, gameHost;
+    long long gamePort = 0, expiresIn = 0;
+    if (!JsonString(response, "user_no", userNo) || !JsonString(response, "ticket", ticket) ||
+        !JsonString(response, "game_host", gameHost) || !JsonInt(response, "game_port", gamePort) ||
+        userNo.empty() || ticket.size() != 64 || gamePort <= 0 || gamePort > 65535) {
+        LogLine(L"sign-in answered 200 but the response is not usable");
+        SetMainStatus(S_FAILED);
+        failWith(S_FAILED);
+        return;
+    }
+    JsonInt(response, "expires_in", expiresIn);
+    LogLine(L"signed in, user_no " + Utf8ToWide(userNo) + L", ticket valid " +
+            std::to_wstring(expiresIn) + L"s, game " + Utf8ToWide(gameHost) + L":" +
+            std::to_wstring(gamePort));
+
+    unsigned char rnd[10];
+    std::string field2;
+    if (BCryptGenRandom(nullptr, rnd, sizeof rnd, BCRYPT_USE_SYSTEM_PREFERRED_RNG) == 0)
+        field2 = HexLower(rnd, sizeof rnd);
+    else
+        field2 = "00000000000000000000";
+
+    SetProgress(40);
+
+    int localPort = 0;
+    SOCKET listenMain = INVALID_SOCKET, listenPlus = INVALID_SOCKET;
+    if (!BindRelay(localPort, listenMain, listenPlus, err)) {
+        LogLine(L"relay: " + err);
+        SetMainStatus(S_NOGAME);
+        failWith(S_NOGAME);
+        return;
+    }
+    LogLine(L"relay: listening on 127.0.0.1:" + std::to_wstring(localPort) +
+            (listenPlus != INVALID_SOCKET ? L" (and the next port)" : L""));
+
+    InterlockedExchange(&g_stopRelay, 0);
+    RelayTarget mainTarget{gameHost, (int)gamePort, ticket};
+    RelayTarget plusTarget{gameHost, (int)gamePort + 1, std::string()};
+
+    auto* a1 = new AcceptArg{listenMain, mainTarget};
+    HANDLE h1 = CreateThread(nullptr, 0, AcceptThreadProc, a1, 0, nullptr);
+    if (h1 != nullptr) CloseHandle(h1); else delete a1;
+    if (listenPlus != INVALID_SOCKET) {
+        auto* a2 = new AcceptArg{listenPlus, plusTarget};
+        HANDLE h2 = CreateThread(nullptr, 0, AcceptThreadProc, a2, 0, nullptr);
+        if (h2 != nullptr) CloseHandle(h2); else delete a2;
+    }
+
+    SetMainStatus(S_LAUNCHING);
+    SetProgress(70);
+
+    PROCESS_INFORMATION pi;
+    if (!StartClient(g_cfg, userNo, field2, localPort, pi, err)) {
+        LogLine(L"could not start the client: " + err);
+        SetMainStatus(S_NOGAME);
+        failWith(S_NOGAME);
+        InterlockedExchange(&g_stopRelay, 1);
+        closesocket(listenMain);
+        if (listenPlus != INVALID_SOCKET) closesocket(listenPlus);
+        return;
+    }
+
+    LogLine(L"client started, pid " + std::to_wstring(pi.dwProcessId));
+    // the dialog closes only now, and the player is in the game
+    if (g_hwndDialog) ShowWindow(g_hwndDialog, SW_HIDE);
+    SetMainStatus(S_RUNNING);
+    SetProgress(100);
+    PostMessageW(g_hwndMain, WM_APP_DONE, 0, 0);
+
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD exitCode = 0;
+    GetExitCodeProcess(pi.hProcess, &exitCode);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+
+    InterlockedExchange(&g_stopRelay, 1);
+    closesocket(listenMain);
+    if (listenPlus != INVALID_SOCKET) closesocket(listenPlus);
+
+    LogLine(L"the client exited (" + std::to_wstring(exitCode) + L")");
+    SetMainStatus(S_READY);
+    SetProgress(0);
+}
+
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     SetProcessDPIAware();
 
@@ -1004,6 +1341,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
         MessageBoxW(nullptr, L"Winsock could not start.", L"SAREVO", MB_ICONERROR);
         return 1;
     }
+
+    GdiplusStartupInput gsi;
+    GdiplusStartup(&g_gdiplusToken, &gsi, nullptr);
 
     g_logPath = ExeDir() + L"\\launcher.log";
     LogLine(std::wstring(L"launcher ") + Utf8ToWide(LAUNCHER_VERSION) + L" starting");
@@ -1017,12 +1357,25 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     LogLine(L"login service: " + g_cfg.loginUrl);
     LogLine(L"game executable: " + g_cfg.gameExe);
 
-    g_font = CreateFontW(-14, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-                         OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-                         DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
-    g_fontBig = CreateFontW(-26, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-                            OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-                            DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+    LoadImages();
+    if (!LoadNotices())
+        LogLine(L"notices.txt is missing, showing the built-in line");
+
+    g_fUi = CreateFontW(-14, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                        OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                        DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+    g_fBold = CreateFontW(-14, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                          OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                          DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+    g_fSmall = CreateFontW(-12, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                           OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                           DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+    g_fTitle = CreateFontW(-18, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                           OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                           DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+    g_fStart = CreateFontW(-22, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                           OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                           DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
 
     WNDCLASSEXW wc;
     ZeroMemory(&wc, sizeof wc);
@@ -1030,14 +1383,27 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     wc.lpfnWndProc = WndProc;
     wc.hInstance = inst;
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
-    wc.lpszClassName = L"SAREVOLauncher";
+    wc.hbrBackground = nullptr;
+    wc.lpszClassName = L"SAREVOMain";
     RegisterClassExW(&wc);
 
-    // WS_EX_LAYOUTRTL: the labels are Arabic and the whole window reads right to left.
-    g_hwndMain = CreateWindowExW(WS_EX_LAYOUTRTL, L"SAREVOLauncher", L"SAREVO",
+    WNDCLASSEXW dc2;
+    ZeroMemory(&dc2, sizeof dc2);
+    dc2.cbSize = sizeof dc2;
+    dc2.lpfnWndProc = DialogProc;
+    dc2.hInstance = inst;
+    dc2.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    dc2.hbrBackground = nullptr;
+    dc2.lpszClassName = L"SAREVODialog";
+    RegisterClassExW(&dc2);
+
+    RECT rc = {0, 0, CW, CH};
+    AdjustWindowRect(&rc, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, FALSE);
+
+    g_hwndMain = CreateWindowExW(0, L"SAREVOMain", L"SAREVO",
                                  WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
-                                 CW_USEDEFAULT, CW_USEDEFAULT, 520, 480,
+                                 CW_USEDEFAULT, CW_USEDEFAULT,
+                                 rc.right - rc.left, rc.bottom - rc.top,
                                  nullptr, nullptr, inst, nullptr);
     if (g_hwndMain == nullptr) {
         MessageBoxW(nullptr, L"The window could not be created.", L"SAREVO", MB_ICONERROR);
@@ -1054,6 +1420,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     }
 
     InterlockedExchange(&g_stopRelay, 1);
+    delete g_bg;
+    delete g_logo;
+    GdiplusShutdown(g_gdiplusToken);
     WSACleanup();
     return 0;
 }
