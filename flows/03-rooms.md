@@ -156,13 +156,9 @@ Same shape as 614: handler `0x101575bd` calls `0x1015d3e0(packet, 1)`, which req
 Handler `0x101575ca`. Requires state 3, and when the client's mode field at `[obj+0x3010]` is 5
 it shows `Could not save the bot room settings.` (`0x1027b138`, `0x101575f8`).
 
-## 600 - the room list, and 687 - what asks for it
+## 600 - a room entry, and 687/685 - the buffer that carries them
 
-After a successful 203 the client sends **687** (flow 02): 52 bytes, dword 0 at +4, byte 6 at
-+8, a 41-byte string at +9. 687 also has a receive handler - `0x10159037` calls `0x1015f6c0` -
-so the same command is relayed back to clients, and what it carries is not established.
-
-**600** is the room list entry, handler `0x1015730a`:
+**600** is one room, handler `0x1015730a`:
 
     +0     2  length
     +2     2  command  0x0258 (600)
@@ -173,20 +169,41 @@ so the same command is relayed back to clients, and what it carries is not estab
     +0x13  1  length of the string that follows
     +0x14     that many bytes
 
-The handler logs the option's `GameModeIndex` (`0x100074a0` on the blob at `+7`), requires state
-1, computes the string end as `+0x14 + byte[+0x13]` (`0x10157342`-`0x1015734c`), and passes the
-room index, the string and the option fields to `0x1008a8b0`, which inserts the room into the
-list.
+It logs the option's `GameModeIndex` (`0x100074a0` on the blob at `+7`), requires state 1,
+computes the string end as `+0x14 + byte[+0x13]` (`0x10157342`-`0x1015734c`) and hands the room
+index, the string and the option fields to `0x1008a8b0`, which inserts the room into the list.
 
-**This layout is partial.** The bytes at `+6`, `+0x12` and the string at `+0x14` are read, but
-which of them is the room name, the host nick or a count is not established, and the exact
-argument order into `0x1008a8b0` has not been decoded. Do not write the server side of 600 from
-this section yet; it needs one more pass.
+Which of `+6`, `+0x12` and the string at `+0x14` is the room name and which the host nick is not
+established, and the argument order into `0x1008a8b0` has not been decoded.
+
+**687 is not the room-list request.** The client sends 687 after a successful 203 (52 bytes:
+dword 0 at +4, byte 6 at +8, a 41-byte string at +9), but the same command's receive path is a
+244-byte chunk of a buffer. Handler `0x10159037` calls `0x1015f6c0`, which branches on the
+command word:
+
+- 685 (`0x2ad`), length must be `0x10` (`0x1015f6eb`): id at `+4`, a code at `+0xc`, and a value
+  at `+8` compared against `0x102ad524` (`0x1015f767`). Code 2 with a non-zero id stores that id
+  as the current buffer id (`0x1015f78d`-`0x1015f7a0`). Code 4 shows the text at `0x1027ae20`,
+  code 3 or 5 the text at `0x1027ae60` (`0x1015f7b7`-`0x1015f7f2`).
+- 687 (`0x2af`), length must be `0xf4` = 244 (`0x1015f810`): `+4` must equal the stored buffer id
+  (`0x1015f82c`), `+8` is the total size (sanity-checked against `0x1fffc` at `0x1015f838`),
+  `+0xc` the offset, `+0x10` the chunk length, capped at `0xe0` = 224 (`0x1015f85c`-`0x1015f866`),
+  and then the payload is copied. A mismatch shows the text at `0x1027aea4` (`0x1015f878`).
+
+So the picture is a chunked buffer transfer: the client asks with a 52-byte 687 (a type byte 6
+and a name string, empty in the one send observed), the server opens it with a 685, sends 687
+chunks of up to 224 payload bytes, and the client assembles them. That reading is an inference
+from the checks above, not a decoded state machine.
+
+**Where the room list actually arrives is not settled.** `0x10158160` (command 400) logs
+`[NETWORK] Recv ReturnBufferRoom  UserCnt: %d` (`0x1027bd1c`), which is the obvious candidate: a
+buffer of rooms with a user count. It has not been decoded.
 
 ## What the server must do
 
-1. Answer 687 with the room list. One 600 per room, in the channel the player is in. Until 600's
-   fields are pinned down, this is the open item of the flow.
+1. Get the room list to the client: one 600 per room, in the channel the player is in, carried
+   either as 600 entries or through the 685/687 buffer transfer. Which one it is, and what 600's
+   `+6`, `+0x12` and string fields mean, is the open item of this flow.
 2. On 610: create the room with the given name, password and option, then answer 611 with result
    0, the team and the new room index. The 2009 server validates the mode and rejects anything
    that is not RESPAWN (3) or BOMB (5) (`Lobby.cpp:242`-`255`), which is exactly the pair the
@@ -223,8 +240,10 @@ and options are not persisted.
 1. **600's field set is not established.** The offsets above are read by the handler; their
    meanings and the argument order into `0x1008a8b0` are not decoded. The room list is the one
    part of this flow that cannot be written yet.
-2. **687 is not understood.** It is sent after joining a channel, it has a receive handler as
-   well, and nothing here says what it carries or what answers it.
+2. **687/685 is a chunked buffer transfer, read but not decoded.** The length checks, the id
+   match and the 224-byte chunk cap are established; the state machine around them, and whether
+   the room list travels this way, are not. Command 400 (`ReturnBufferRoom`, handler `0x10158160`)
+   is the other candidate for the list and has not been decoded either.
 3. **614's last 17 bytes** are sent and never read. A password is the obvious guess and is not
    evidence.
 4. **Option bytes +5, +6 and the dword at +7** exist only in this build. Their meaning is not
