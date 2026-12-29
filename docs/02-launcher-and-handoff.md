@@ -15,8 +15,9 @@ Every client-side value below was read out of the deployed client binary, not ou
 | `.rdata` | VMA `0x10259000`, file offset `0x257800` |
 | `.data` | VMA `0x102ab000`, file offset `0x2a9800` |
 
-(The `packets/README.md` in this repository records this md5 as `5467cece...`. That is a
-typo in the README; the binary hashes to `5467eece...`.)
+(The `packets/README.md` in this repository used to record this md5 as `5467cece...`. That was
+a typo; it has been corrected, and the README now carries `5467eece716992ec2b609c45b88ea035`,
+the value the binary actually hashes to.)
 
 ---
 
@@ -384,7 +385,8 @@ The launcher's rule is one line: **no ticket, no pipe, no client process.**
 
 ## 6. Open items
 
-1. `packets/README.md` md5 typo (`5467cece` -> `5467eece`).
+1. ~~`packets/README.md` md5 typo (`5467cece` -> `5467eece`).~~ Corrected: the README now
+   carries `5467eece716992ec2b609c45b88ea035`, the value the binary hashes to.
 2. The `user_no` in the block is limited to 20 characters by `0x101553e9`; the account table's
    identity column is an `INT`, so this is satisfied - but any future identity scheme must
    stay within that limit.
