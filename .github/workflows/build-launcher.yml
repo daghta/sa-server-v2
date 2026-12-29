@@ -1,0 +1,58 @@
+name: build-launcher
+
+# Builds SAREVO-Launcher.exe. The launcher is the only thing in this repository
+# that ships to players, so it is built here rather than on somebody's desktop.
+#
+# Run it from the Actions tab, or push a tag and it also publishes the exe as a
+# release asset. The artifact is enough for a test run.
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'launcher-v*'
+    paths:
+      - 'launcher/**'
+      - '.github/workflows/build-launcher.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        shell: pwsh
+        run: cmake -S launcher -B build -A x64
+
+      - name: Build
+        shell: pwsh
+        run: cmake --build build --config Release
+
+      - name: Show what was built
+        shell: pwsh
+        run: |
+          $exe = 'build\Release\SAREVO-Launcher.exe'
+          if (-not (Test-Path $exe)) { throw "missing $exe" }
+          $f = Get-Item $exe
+          $h = (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower()
+          Write-Host ("{0}  {1} bytes  sha256 {2}" -f $f.Name, $f.Length, $h)
+
+      - name: Upload the artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SAREVO-Launcher
+          path: build/Release/SAREVO-Launcher.exe
+          if-no-files-found: error
+
+      - name: Publish a release
+        if: startsWith(github.ref, 'refs/tags/launcher-v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: build/Release/SAREVO-Launcher.exe
+          body: |
+            SAREVO-Launcher.exe, built from this tag.
+            Ship it with launcher.ini and the client in the same folder.

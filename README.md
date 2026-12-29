@@ -8,9 +8,17 @@ A clean server for the revo client, built from the client's own packet definitio
 
 ## Status
 
-Only the packet table exists so far. No generated definitions, no handlers.
+The packet table, the login path, and the three pieces that carry a player from
+the sign-in window to a connection the server can name:
 
 - `packets/client-packet-table.csv` - the client's outgoing packets: command, length, member offset, and the code address where it was recovered.
 - `packets/README.md` - where each value came from, and what is still missing.
+- `docs/02-launcher-and-handoff.md` - the login flow read out of the client: the 0x30-byte pipe block, the 111/112/113/101 handshake, the 101 reply, and the ticket design with its weaknesses stated.
+- `launcher/` - the Windows launcher: sign-in, the pipe, the relay that carries the launch ticket to the game server.
+- `server/login/` - the sign-in endpoint: password check, game rows, ticket.
+- `server/preauth/` - the game server's side: the preauth frame, the ticket consumption, the 111/112/113/101 handler.
+- `db/003_launch_ticket.sql` - the ticket table and its procedures.
+
+No channel, room or match handler yet.
 
 The old repository `daghta/sa-server-build` stays as it is, for reference. Nothing is copied from its packet headers.
