@@ -730,6 +730,8 @@ static const wchar_t* S_WORKING   = L"\u062c\u0627\u0631\u064a \u062a\u0633\u062
 static const wchar_t* S_STARTING  = L"\u062c\u0627\u0631\u064a \u062a\u0634\u063a\u064a\u0644 \u0627\u0644\u0644\u0639\u0628\u0629...";   // جاري تشغيل اللعبة...
 static const wchar_t* S_RUNNING   = L"\u0627\u0644\u0644\u0639\u0628\u0629 \u0634\u063a\u0627\u0644\u0629"; // اللعبة شغالة
 static const wchar_t* S_FAILED    = L"\u062a\u0639\u0630\u0631 \u062a\u0633\u062c\u064a\u0644 \u0627\u0644\u062f\u062e\u0648\u0644";      // تعذر تسجيل الدخول
+static const wchar_t* S_GAME_FAILED = L"\u062a\u0639\u0630\u0631 \u062a\u0634\u063a\u064a\u0644 \u0627\u0644\u0644\u0639\u0628\u0629";      // تعذر تشغيل اللعبة
+static const wchar_t* S_NO_SERVER = L"\u062a\u0639\u0630\u0631 \u0627\u0644\u0627\u062a\u0635\u0627\u0644 \u0628\u0627\u0644\u0633\u064a\u0631\u0641\u0631"; // تعذر الاتصال بالسيرفر
 
 static Config g_cfg;
 
@@ -763,16 +765,23 @@ static void SignInWorker(std::wstring account, std::wstring password) {
 
     if (!reachable) {
         LogLine(L"sign-in failed: " + err);
-        SetStatus(S_FAILED);
+        SetStatus(S_NO_SERVER);
         SetBusy(false);
         return;
     }
 
-    std::string message;
-    if (!JsonString(response, "message", message) || message.empty()) message = "Sign-in refused.";
+    // The player reads "message" (Arabic, from the service). The log keeps the
+    // stable code and the English text, which are for us.
+    std::string message, messageEn, code;
+    JsonString(response, "message", message);
+    JsonString(response, "message_en", messageEn);
+    JsonString(response, "code", code);
+    if (message.empty()) message = "\u062a\u0639\u0630\u0631 \u062a\u0633\u062c\u064a\u0644 \u0627\u0644\u062f\u062e\u0648\u0644";  // تعذر تسجيل الدخول
+    if (messageEn.empty()) messageEn = "sign-in refused";
 
     if (status != 200) {
-        LogLine(L"sign-in refused (HTTP " + std::to_wstring(status) + L"): " + Utf8ToWide(message));
+        LogLine(L"sign-in refused (HTTP " + std::to_wstring(status) + L", " + Utf8ToWide(code) +
+                L"): " + Utf8ToWide(messageEn));
         SetStatus(Utf8ToWide(message).c_str());
         SetBusy(false);
         return;
@@ -829,7 +838,7 @@ static void SignInWorker(std::wstring account, std::wstring password) {
     PROCESS_INFORMATION pi;
     if (!StartClient(g_cfg, userNo, field2, localPort, pi, err)) {
         LogLine(L"could not start the client: " + err);
-        SetStatus(err.c_str());
+        SetStatus(S_GAME_FAILED);
         InterlockedExchange(&g_stopRelay, 1);
         closesocket(listenMain);
         if (listenPlus != INVALID_SOCKET) closesocket(listenPlus);
@@ -842,8 +851,8 @@ static void SignInWorker(std::wstring account, std::wstring password) {
     if (g_hwndMain) PostMessageW(g_hwndMain, WM_APP_CLEAR_PW, 0, 0);
 
     WaitForSingleObject(pi.hProcess, INFINITE);
-    DWORD code = 0;
-    GetExitCodeProcess(pi.hProcess, &code);
+    DWORD exitCode = 0;
+    GetExitCodeProcess(pi.hProcess, &exitCode);
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
 
@@ -851,7 +860,7 @@ static void SignInWorker(std::wstring account, std::wstring password) {
     closesocket(listenMain);
     if (listenPlus != INVALID_SOCKET) closesocket(listenPlus);
 
-    LogLine(L"the client exited (" + std::to_wstring(code) + L")");
+    LogLine(L"the client exited (" + std::to_wstring(exitCode) + L")");
     SetStatus(S_IDLE);
     SetBusy(false);
 }
@@ -881,15 +890,15 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
             CreateWindowW(L"STATIC", S_ACCOUNT, WS_CHILD | WS_VISIBLE | SS_LEFT,
                           margin, 64, labelW, 24, hwnd, nullptr, nullptr, nullptr);
-            CreateWindowW(L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL,
+            CreateWindowW(L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL,
                           fieldX, 62, fieldW, 26, hwnd, (HMENU)ID_ACCOUNT, nullptr, nullptr);
 
             CreateWindowW(L"STATIC", S_PASSWORD, WS_CHILD | WS_VISIBLE | SS_LEFT,
                           margin, 100, labelW, 24, hwnd, nullptr, nullptr, nullptr);
-            CreateWindowW(L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL | ES_PASSWORD,
+            CreateWindowW(L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL | ES_PASSWORD,
                           fieldX, 98, fieldW, 26, hwnd, (HMENU)ID_PASSWORD, nullptr, nullptr);
 
-            CreateWindowW(L"BUTTON", S_SIGNIN, WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON,
+            CreateWindowW(L"BUTTON", S_SIGNIN, WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,
                           fieldX, 136, 160, 32, hwnd, (HMENU)ID_SIGNIN, nullptr, nullptr);
 
             CreateWindowW(L"STATIC", S_IDLE, WS_CHILD | WS_VISIBLE | SS_LEFT,
@@ -931,6 +940,18 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             return 0;
         }
+
+        case WM_SHOWWINDOW:
+            // The account field is where the player starts. Tab then walks
+            // account -> password -> button, which is the order they were created.
+            if (wp != FALSE) {
+                HWND acc = GetDlgItem(hwnd, ID_ACCOUNT);
+                if (acc != nullptr) {
+                    SetFocus(acc);
+                    return FALSE;
+                }
+            }
+            break;
 
         case WM_APP_CLEAR_PW:
             SetDlgItemTextW(hwnd, ID_PASSWORD, L"");

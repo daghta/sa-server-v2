@@ -113,11 +113,14 @@ function check(name, cond, extra) {
   console.log('refusals');
   const wrong = await post({ account: GOOD.account, password: 'not-the-password' });
   check('wrong password is 401', wrong.status === 401, JSON.stringify(wrong.json));
-  check('and says the same thing as an unknown account', wrong.json && wrong.json.message === 'Wrong account or password.');
+  check('with the stable code bad_credentials', wrong.json && wrong.json.code === 'bad_credentials');
+  check('the player reads Arabic', wrong.json && /[\u0600-\u06FF]/.test(wrong.json.message || ''), wrong.json && wrong.json.message);
+  check('the log gets English', wrong.json && wrong.json.message_en === 'Wrong account or password.');
 
   const unknown = await post({ account: 'nobody@example.com', password: 'secret123' });
   check('unknown account is 401', unknown.status === 401);
-  check('with the same message', unknown.json && unknown.json.message === 'Wrong account or password.');
+  check('with the same code and the same words',
+        unknown.json && unknown.json.code === 'bad_credentials' && unknown.json.message === wrong.json.message);
 
   const banned = await post({ account: BANNED.account, password: BANNED.pw });
   check('banned account is 403', banned.status === 403, JSON.stringify(banned.json));

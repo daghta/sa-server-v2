@@ -34,12 +34,21 @@ POST /api/launch          application/x-www-form-urlencoded: account, password
 ```json
 200 { "ok": true, "user_no": "1041", "ticket": "<64 hex>", "expires_in": 180,
       "game_host": "1.2.3.4", "game_port": 10000 }
-401 { "ok": false, "message": "Wrong account or password." }
-403 { "ok": false, "message": "Activate the account from the email first." }
-403 { "ok": false, "message": "This account is banned." }
-429 { "ok": false, "message": "Too many attempts. Wait a few minutes and try again." }
-500 { "ok": false, "message": "The sign-in server is not available. Try again in a moment." }
+401 { "ok": false, "code": "bad_credentials",
+      "message": "الحساب أو كلمة المرور غير صحيح.",        // the player reads this
+      "message_en": "Wrong account or password." }        // the launcher logs this
 ```
+
+| HTTP | `code` |
+| --- | --- |
+| 400 | `bad_input` |
+| 401 | `bad_credentials` (the same answer for a wrong password and an unknown account) |
+| 403 | `not_verified` or `banned` |
+| 429 | `rate_limited` |
+| 500 | `service_unavailable`, `bad_user_no`, `account_not_ready` |
+
+`message` is Arabic, because the player reads it and the whole launcher is Arabic.
+`message_en` and `code` are for the launcher's log, which is for us.
 
 The password check is the registration site's: `pbkdf2-sha256(sha256(password),
 salt, 210000, 32)`, compared in constant time. A password set on the site works

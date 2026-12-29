@@ -209,13 +209,24 @@ The existing registration service gains one endpoint:
 POST /api/launch        (form-encoded: account, password)
   200 { ok: true, user_no: "1041", ticket: "<64 hex>", expires_in: 180,
         game_host: "1.2.3.4", game_port: 10000 }
-  400 { ok: false, message: "Enter a valid account and a password of at least 8 characters." }
-  401 { ok: false, message: "Wrong account or password." }
-  403 { ok: false, message: "Activate the account from the email first." }
-  403 { ok: false, message: "This account is banned." }
-  429 { ok: false, message: "Too many attempts. Wait a few minutes and try again." }
-  500 { ok: false, message: "The sign-in server is not available. Try again in a moment." }
+  xxx { ok: false, code: "bad_credentials", message: "<Arabic, for the player>",
+        message_en: "<English, for the launcher's log>" }
 ```
+
+| HTTP | `code` | what happened |
+| --- | --- | --- |
+| 400 | `bad_input` | the account or the password is not usable |
+| 401 | `bad_credentials` | wrong password, or no such account (the same answer to both) |
+| 403 | `not_verified` | the account never confirmed its email |
+| 403 | `banned` | the account is banned |
+| 429 | `rate_limited` | too many attempts for this account or this address |
+| 500 | `service_unavailable` | the database is not answering |
+| 500 | `bad_user_no` | the account number does not fit the client's 20 characters |
+| 500 | `account_not_ready` | the game rows could not be created |
+
+The player sees `message`, which is Arabic like the rest of the window. The log
+keeps `code` and `message_en`, which are for us. The launcher never invents a
+reason of its own for a refusal - the service is the authority on why.
 
 * password check: the same `pbkdf2-sha256` comparison the registration site already uses, so
   the same password works in both places;

@@ -91,10 +91,21 @@ app.post('/api/launch', launchLimiter, async (req, res) => {
   const pw = req.body && req.body.password;
   const ip = clientIp(req);
 
-  const fail = (status, message) => res.status(status).json({ ok: false, message });
+  // `message` is what the player reads and is Arabic. `message_en` and `code`
+  // are for the launcher's log, which is for us.
+  const fail = (status, code, message, messageEn) =>
+    res.status(status).json({ ok: false, code, message, message_en: messageEn });
 
-  if (!acc || badPassword(pw)) return fail(400, 'Enter a valid account and a password of at least 8 characters.');
-  if (accountBlocked(acc.account)) return fail(429, 'Too many attempts. Wait a few minutes and try again.');
+  if (!acc || badPassword(pw)) {
+    return fail(400, 'bad_input',
+      '\u0627\u0643\u062a\u0628 \u0627\u0644\u062d\u0633\u0627\u0628 \u0648\u0643\u0644\u0645\u0629 \u0645\u0631\u0648\u0631 \u0644\u0627 \u062a\u0642\u0644 \u0639\u0646 8 \u0623\u062d\u0631\u0641.',
+      'Enter a valid account and a password of at least 8 characters.');
+  }
+  if (accountBlocked(acc.account)) {
+    return fail(429, 'rate_limited',
+      '\u0645\u062d\u0627\u0648\u0644\u0627\u062a \u0643\u062b\u064a\u0631\u0629. \u0627\u0646\u062a\u0638\u0631 \u0642\u0644\u064a\u0644\u0627\u064b \u062b\u0645 \u062d\u0627\u0648\u0644 \u0645\u0631\u0629 \u0623\u062e\u0631\u0649.',
+      'Too many attempts. Wait a few minutes and try again.');
+  }
 
   let row;
   try {
@@ -106,7 +117,9 @@ app.post('/api/launch', launchLimiter, async (req, res) => {
     row = r.recordset && r.recordset[0];
   } catch (e) {
     console.error('[launch] account lookup failed: ' + e.message);
-    return fail(500, 'The sign-in server is not available. Try again in a moment.');
+    return fail(500, 'service_unavailable',
+      '\u062e\u062f\u0645\u0629 \u0627\u0644\u062f\u062e\u0648\u0644 \u063a\u064a\u0631 \u0645\u062a\u0627\u062d\u0629 \u0627\u0644\u0622\u0646. \u062d\u0627\u0648\u0644 \u0628\u0639\u062f \u0642\u0644\u064a\u0644.',
+      'The sign-in server is not available. Try again in a moment.');
   }
 
   if (!row) {
@@ -114,29 +127,39 @@ app.post('/api/launch', launchLimiter, async (req, res) => {
     hash.derive(pw, Buffer.alloc(16), hash.ITER);
     accountFailed(acc.account);
     console.log(`[launch] no such account (${acc.account}) from ${ip}`);
-    return fail(401, 'Wrong account or password.');
+    return fail(401, 'bad_credentials',
+      '\u0627\u0644\u062d\u0633\u0627\u0628 \u0623\u0648 \u0643\u0644\u0645\u0629 \u0627\u0644\u0645\u0631\u0648\u0631 \u063a\u064a\u0631 \u0635\u062d\u064a\u062d.',
+      'Wrong account or password.');
   }
 
   const ok = hash.verify(pw, row.pw_salt, row.pw_hash, row.pw_iter);
   if (!ok) {
     accountFailed(acc.account);
     console.log(`[launch] wrong password for ${acc.account} (user_no ${row.user_no}) from ${ip}`);
-    return fail(401, 'Wrong account or password.');
+    return fail(401, 'bad_credentials',
+      '\u0627\u0644\u062d\u0633\u0627\u0628 \u0623\u0648 \u0643\u0644\u0645\u0629 \u0627\u0644\u0645\u0631\u0648\u0631 \u063a\u064a\u0631 \u0635\u062d\u064a\u062d.',
+      'Wrong account or password.');
   }
   if (row.banned) {
     console.log(`[launch] banned account ${acc.account} (user_no ${row.user_no}) from ${ip}`);
-    return fail(403, 'This account is banned.');
+    return fail(403, 'banned',
+      '\u0647\u0630\u0627 \u0627\u0644\u062d\u0633\u0627\u0628 \u0645\u062d\u0638\u0648\u0631.',
+      'This account is banned.');
   }
   if (row.email_verified === false) {
     console.log(`[launch] unverified account ${acc.account} (user_no ${row.user_no}) from ${ip}`);
-    return fail(403, 'Activate the account from the email first.');
+    return fail(403, 'not_verified',
+      '\u0641\u0639\u0651\u0644 \u0627\u0644\u062d\u0633\u0627\u0628 \u0645\u0646 \u0627\u0644\u0628\u0631\u064a\u062f \u0623\u0648\u0644\u0627\u064b.',
+      'Activate the account from the email first.');
   }
 
   const user_no = String(row.user_no);
   if (user_no.length > 20) {
     // the client's pipe block holds 20 characters (0x101553e9)
     console.error(`[launch] user_no ${user_no} is longer than the 20 characters the client accepts`);
-    return fail(500, 'This account number cannot be used by the game.');
+    return fail(500, 'bad_user_no',
+      '\u0631\u0642\u0645 \u0627\u0644\u062d\u0633\u0627\u0628 \u063a\u064a\u0631 \u0645\u0646\u0627\u0633\u0628 \u0644\u0644\u0639\u0628\u0629.',
+      'This account number cannot be used by the game.');
   }
 
   try {
@@ -150,11 +173,15 @@ app.post('/api/launch', launchLimiter, async (req, res) => {
     const rtn = g.recordset && g.recordset[0] ? g.recordset[0].rtn : -1;
     if (rtn !== 0) {
       console.error(`[launch] SA_EnsureGameRow returned ${rtn} for user_no ${user_no}`);
-      return fail(500, 'This account is not ready to play yet. Try again in a moment.');
+      return fail(500, 'account_not_ready',
+        '\u0627\u0644\u062d\u0633\u0627\u0628 \u063a\u064a\u0631 \u062c\u0627\u0647\u0632 \u0644\u0644\u0639\u0628. \u062d\u0627\u0648\u0644 \u0628\u0639\u062f \u0642\u0644\u064a\u0644.',
+        'This account is not ready to play yet. Try again in a moment.');
     }
   } catch (e) {
     console.error('[launch] SA_EnsureGameRow failed: ' + e.message);
-    return fail(500, 'The sign-in server is not available. Try again in a moment.');
+    return fail(500, 'service_unavailable',
+      '\u062e\u062f\u0645\u0629 \u0627\u0644\u062f\u062e\u0648\u0644 \u063a\u064a\u0631 \u0645\u062a\u0627\u062d\u0629 \u0627\u0644\u0622\u0646. \u062d\u0627\u0648\u0644 \u0628\u0639\u062f \u0642\u0644\u064a\u0644.',
+      'The sign-in server is not available. Try again in a moment.');
   }
 
   const ticket = crypto.randomBytes(32).toString('hex');
@@ -174,11 +201,15 @@ app.post('/api/launch', launchLimiter, async (req, res) => {
     const issued = r.recordset && r.recordset[0] ? r.recordset[0].rtn : -1;
     if (issued !== 0) {
       console.error('[launch] SA_IssueLaunchTicket refused for user_no ' + user_no);
-      return fail(500, 'The sign-in server is not available. Try again in a moment.');
+      return fail(500, 'service_unavailable',
+        '\u062e\u062f\u0645\u0629 \u0627\u0644\u062f\u062e\u0648\u0644 \u063a\u064a\u0631 \u0645\u062a\u0627\u062d\u0629 \u0627\u0644\u0622\u0646. \u062d\u0627\u0648\u0644 \u0628\u0639\u062f \u0642\u0644\u064a\u0644.',
+        'The sign-in server is not available. Try again in a moment.');
     }
   } catch (e) {
     console.error('[launch] SA_IssueLaunchTicket failed: ' + e.message);
-    return fail(500, 'The sign-in server is not available. Try again in a moment.');
+    return fail(500, 'service_unavailable',
+      '\u062e\u062f\u0645\u0629 \u0627\u0644\u062f\u062e\u0648\u0644 \u063a\u064a\u0631 \u0645\u062a\u0627\u062d\u0629 \u0627\u0644\u0622\u0646. \u062d\u0627\u0648\u0644 \u0628\u0639\u062f \u0642\u0644\u064a\u0644.',
+      'The sign-in server is not available. Try again in a moment.');
   }
 
   accountSucceeded(acc.account);
