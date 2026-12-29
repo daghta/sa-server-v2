@@ -4,7 +4,7 @@ project(sarevo_launcher CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-add_executable(SAREVO-Launcher WIN32 src/main.cpp)
+add_executable(SAREVO-Launcher WIN32 src/main.cpp launcher.rc)
 
 target_compile_definitions(SAREVO-Launcher PRIVATE
     UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)

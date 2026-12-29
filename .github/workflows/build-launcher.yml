@@ -41,18 +41,57 @@ jobs:
           $h = (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower()
           Write-Host ("{0}  {1} bytes  sha256 {2}" -f $f.Name, $f.Length, $h)
 
+      # The launcher loads skin\background.png, skin\logo.png and notices.txt
+      # from its own folder at start-up. Without them it runs, but it looks
+      # unfinished: flat background, no logo, one built-in notice. A release
+      # that ships only the exe is a release that looks broken, so this step
+      # refuses to publish one.
+      - name: Check the files the launcher loads at start-up
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $needed = @(
+            'launcher\skin\background.png',
+            'launcher\skin\logo.png',
+            'launcher\notices.txt'
+          )
+          foreach ($n in $needed) {
+            if (-not (Test-Path $n)) { throw "missing $n - the launcher needs it at start-up" }
+            $i = Get-Item $n
+            Write-Host ("{0}  {1} bytes" -f $n, $i.Length)
+          }
+
+      - name: Stage the release folder
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path dist\skin | Out-Null
+          Copy-Item build\Release\SAREVO-Launcher.exe dist\ -Force
+          Copy-Item launcher\skin\background.png dist\skin\ -Force
+          Copy-Item launcher\skin\logo.png dist\skin\ -Force
+          Copy-Item launcher\notices.txt dist\ -Force
+          Copy-Item launcher\launcher.ini.example dist\ -Force
+          Get-ChildItem dist -Recurse -File | ForEach-Object {
+            Write-Host ("{0}  {1} bytes" -f $_.FullName.Replace($PWD.Path + '\', ''), $_.Length)
+          }
+
       - name: Upload the artifact
         uses: actions/upload-artifact@v4
         with:
           name: SAREVO-Launcher
-          path: build/Release/SAREVO-Launcher.exe
+          path: dist/**
           if-no-files-found: error
 
       - name: Publish a release
         if: startsWith(github.ref, 'refs/tags/launcher-v')
         uses: softprops/action-gh-release@v2
         with:
-          files: build/Release/SAREVO-Launcher.exe
+          files: |
+            dist/SAREVO-Launcher.exe
+            dist/skin/background.png
+            dist/skin/logo.png
+            dist/notices.txt
+            dist/launcher.ini.example
           body: |
             SAREVO-Launcher.exe, built from this tag.
             Ship it with launcher.ini and the client in the same folder.

@@ -1027,7 +1027,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             CreateWindowW(L"BUTTON", L"GAME START", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
                           R_START.x, R_START.y, R_START.w, R_START.h, hwnd, (HMENU)ID_START, nullptr, nullptr);
 
-            g_hwndDialog = CreateWindowExW(0, L"SAREVODialog", L"", WS_CHILD,
+            g_hwndDialog = CreateWindowExW(WS_EX_CONTROLPARENT, L"SAREVODialog", L"", WS_CHILD,
                                            R_DIALOG.x, R_DIALOG.y, R_DIALOG.w, R_DIALOG.h,
                                            hwnd, (HMENU)ID_DLG, nullptr, nullptr);
             SetMainStatus(S_READY);
@@ -1240,6 +1240,7 @@ static void SignInWorker(std::wstring account, std::wstring password) {
     JsonString(response, "message_en", messageEn);
     JsonString(response, "code", code);
     if (messageEn.empty()) messageEn = "sign-in refused";
+    if (message.empty()) message = WideToUtf8(S_FAILED);   // never an empty line to the player
 
     if (status != 200) {
         LogLine(L"sign-in refused (HTTP " + std::to_wstring(status) + L", " + Utf8ToWide(code) +
@@ -1313,7 +1314,11 @@ static void SignInWorker(std::wstring account, std::wstring password) {
 
     LogLine(L"client started, pid " + std::to_wstring(pi.dwProcessId));
     // the dialog closes only now, and the player is in the game
-    if (g_hwndDialog) ShowWindow(g_hwndDialog, SW_HIDE);
+    if (g_hwndDialog) {
+        ShowWindow(g_hwndDialog, SW_HIDE);
+        SetDlgItemTextW(g_hwndDialog, ID_DLG_ID, L"");
+        SetDlgItemTextW(g_hwndDialog, ID_DLG_PW, L"");
+    }
     SetMainStatus(S_RUNNING);
     SetProgress(100);
     PostMessageW(g_hwndMain, WM_APP_DONE, 0, 0);
@@ -1383,6 +1388,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     wc.lpfnWndProc = WndProc;
     wc.hInstance = inst;
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(1));   // the icon set, from launcher.rc
+    wc.hIconSm = LoadIconW(inst, MAKEINTRESOURCEW(1));
     wc.hbrBackground = nullptr;
     wc.lpszClassName = L"SAREVOMain";
     RegisterClassExW(&wc);
@@ -1415,6 +1422,12 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
 
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        // While the sign-in dialog is up it owns the keyboard: this is what makes
+        // Tab walk ID -> PASSWORD -> Login -> Cancel.
+        if (g_hwndDialog != nullptr && IsWindowVisible(g_hwndDialog) &&
+            IsDialogMessageW(g_hwndDialog, &msg)) {
+            continue;
+        }
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
