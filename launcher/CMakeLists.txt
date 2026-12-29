@@ -6,6 +6,11 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 add_executable(SAREVO-Launcher WIN32 src/main.cpp launcher.rc)
 
+# launcher.rc names the icon by a path relative to this folder. rc.exe is run
+# from the build tree, so without this it fails with RC2135 on a clean machine.
+include_directories(${CMAKE_CURRENT_SOURCE_DIR})
+set(CMAKE_RC_FLAGS "${CMAKE_RC_FLAGS} -I\"${CMAKE_CURRENT_SOURCE_DIR}\"")
+
 target_compile_definitions(SAREVO-Launcher PRIVATE
     UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 
