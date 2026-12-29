@@ -119,23 +119,29 @@ struct SA_Join
 };
 
 // ---------------------------------------------------------------------------
-//  687 - the room list request, client -> server, 52 bytes.
+//  687 - client -> server, 52 bytes. One chunk of a buffer transfer, NOT the
+//  room-list request. This struct was called CQ_RoomListRequest until the
+//  rooms flow read the receive path; the name was wrong and has been changed.
 //  Built on the stack in the 203 success path at 0x1015e8f9 and sent at
 //  0x1015e92f. +4 is zeroed (0x1015e907), +8 is the byte 6 (0x1015e903), +9
 //  is a 41-byte string field filled with "" (strcpy_s size 0x29, 0x1015e900).
-//  Not in the 2009 source; its meaning and its reply are not established.
-//  Recorded because joining a channel is what sends it. Belongs to the rooms
-//  flow.
+//  Not in the 2009 source.
+//  The same command received is a 244-byte chunk: handler 0x10159037 calls
+//  0x1015f6c0, which for 687 (0x2af) requires length 0xf4, an id at +4 that
+//  must equal the buffer id opened by a 685, the total size at +8, the offset
+//  at +0xc and a chunk of up to 224 bytes at +0x10. What this 52-byte send
+//  means inside that exchange, and whether the room list travels this way, is
+//  not established - see flows/03-rooms.md.
 // ---------------------------------------------------------------------------
-struct CQ_RoomListRequest      // name is ours; the client never names it
+struct CQ_BufferChunk          // name is ours; the client never names it
 {
     enum { s_nCode = 687 };
 
     unsigned short  wLength;    // 0x000   2  always 0x34
     unsigned short  wCommand;   // 0x002   2  687
     unsigned int    dwZero;     // 0x004   4  always 0
-    unsigned char   byMode;     // 0x008   1  always 6
-    char            szFilter[41];// 0x009  41  empty string
+    unsigned char   byType;     // 0x008   1  always 6 in the one send observed
+    char            szName[41]; // 0x009  41  empty in the one send observed
 };
 
 // ---------------------------------------------------------------------------

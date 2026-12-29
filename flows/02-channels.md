@@ -20,7 +20,7 @@ Where the client is silent, the gap is written as a gap and the flow stops there
     server -> 201   one per channel: index +4, max +6, current +8, name at +0xa
     client -> 202   6 bytes    channel index at +4
     server -> 203   result +4, room count +6, user count +8
-    client -> 687   52 bytes   the room list request (rooms flow, not this one)
+    client -> 687   52 bytes   buffer chunk request; the buffer may be the room list (rooms flow)
 
     client -> 205   4 bytes    refresh        -> server answers 200 + 201 again
     client -> 204   4 bytes    leave channel  -> server answers 200 + 201 again
@@ -162,7 +162,7 @@ Handler `0x1015e820`, dispatched from `0x10155a6d`. It logs `[NETWORK] Recv Join
 
 So the room and user counts are only read on success, and they are both `short`.
 
-## 687 - the room list request (the boundary with the rooms flow)
+## 687 - sent after 203; a chunk of a buffer transfer (rooms flow)
 
 Sent from the 203 success path at `0x1015e8f9`-`0x1015e92f`, built in a 52-byte stack buffer:
 
@@ -172,9 +172,13 @@ Sent from the 203 success path at `0x1015e8f9`-`0x1015e92f`, built in a 52-byte 
     +8   1  6
     +9      41-byte string field, filled with "" (strcpy_s, size 0x29 at 0x1015e900)
 
-687 has no counterpart in the 2009 client source, and this flow does not establish what it means
-or what the reply is. It is recorded here only because joining a channel is what sends it. The
-rooms flow starts at this packet.
+687 has no counterpart in the 2009 client source, and this flow does not establish what this send
+means or what answers it. It is recorded here only because joining a channel is what sends it.
+
+This command was described as the room-list request until the rooms flow read the receive path.
+That was wrong and has been corrected: received, 687 is a 244-byte chunk of a buffer transfer,
+paired with 685 which opens the buffer by id. flows/03-rooms.md carries the addresses and the
+length checks. Whether the room list travels this way is not established there either.
 
 ## 204 - CN_Away, 4 bytes
 
@@ -286,7 +290,7 @@ only database work in this flow's path is the login row read in flow 01.
    Where that flag is set from is not established here. A server that runs two normal channels
    against a client in WAR mode gets both entries silently dropped (`0x101558d4`), and the
    reverse is also true.
-4. **687 is observed, not understood.** Its layout is above; its meaning and its reply are not
-   established. It belongs to the rooms flow.
+4. **687 is observed, not understood.** Its layout is above; what this 52-byte send means is not
+   established. Received it is a buffer chunk, not the room-list request - see flows/03-rooms.md.
 5. **The empty-name fallback** formats `"%s-%d"` with a string from `0x100c5030`. That getter is
    not named here; it only matters if we send empty channel names.
